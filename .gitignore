@@ -1,0 +1,42 @@
+# Downloaded/extracted sources, toolchains, and regenerable build trees.
+/build/
+/sources/
+/toolchain
+/m6-build/
+/logs/
+/downloads/*
+!/downloads/*.sha256
+
+# Intermediate compiler and Python output outside the release directory.
+*.o
+*.a
+*.so
+*.so.*
+*.ko
+*.cmd
+*.d
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.cache/
+
+# Local editor/OS files and private credentials.
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+.DS_Store
+Thumbs.db
+.env
+.env.*
+!.env.example
+.git-credentials
+.netrc
+*.pem
+*.key
+
+# Keep every release/recovery artifact, even when a rule above would match it.
+!/bin/
+!/bin/**

@@ -1,0 +1,15 @@
+#!/bin/busybox sh
+# XVR301 Stage-1 init: prepare early mounts + busybox symlinks, then hand off
+# PID 1 to busybox init so inittab, rcS, and `reboot` work properly.
+/bin/busybox mount -t proc     proc     /proc 2>/dev/null
+/bin/busybox mount -t sysfs    sysfs    /sys  2>/dev/null
+/bin/busybox mount -t devtmpfs devtmpfs /dev  2>/dev/null
+
+# Populate /bin, /sbin, /usr/* with busybox applet symlinks (including /sbin/init, /sbin/reboot).
+/bin/busybox --install -s
+
+exec /bin/busybox init
+
+# If exec ever returns, don't panic the kernel -- keep PID1 alive.
+K "Z shell exited; idling"
+while true ; do /bin/busybox sleep 3600 ; done

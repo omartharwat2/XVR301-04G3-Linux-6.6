@@ -1,0 +1,26 @@
+Copyright (c) 2026 Omar Tharwat
+GitHub: https://github.com/omartharwat2
+Project: https://github.com/omartharwat2/XVR301-04G3-Linux-6.6
+
+Omar Tharwat is the developer and maintainer of this independent Linux port for
+the UNIVIEW XVR301-04G3 (SigmaStar Mercury6 / SSC017A). Attribution covers his
+original contributions to device adaptation, board bring-up, drivers, boot
+integration, root filesystem integration, build tools, and documentation.
+
+This project ports and integrates existing software. It does not claim that
+Omar Tharwat authored the upstream Linux kernel, BusyBox, the Bootlin toolchain,
+or vendor firmware. The developer reports that no publicly available source
+for his exact device was available to him when undertaking this port.
+
+Third-party components retain their respective copyrights and licenses:
+
+- Linux and derived kernel code retain their applicable upstream licenses and
+  notices. Preserve the SPDX identifiers in individual driver/source files.
+- BusyBox and toolchain components retain their upstream licenses and notices.
+- Vendor bootloader, firmware, updater, logos, extracted device-tree references,
+  and stock recovery components remain attributed to their respective owners.
+  Packed firmware containers can include unchanged vendor components.
+
+This notice records attribution. It does not replace any component license,
+grant rights to third-party material, or apply a new blanket license to the
+repository. Existing license grants and notices remain in effect.

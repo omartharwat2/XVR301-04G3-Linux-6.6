@@ -1,0 +1,159 @@
+# XVR301-04G3 (SigmaStar Mercury6) mainline Stage-1 config fragment.
+# Merged on top of arm/multi_v7_defconfig, then `make olddefconfig`.
+
+# --- SoC platform (AArch32 on Cortex-A53) ---
+CONFIG_ARCH_MULTI_V7=y
+CONFIG_ARCH_MSTARV7=y
+CONFIG_MACH_INFINITY=y
+
+# Mercury6 uses GICv3 + ARMv8 architected timer (from stock DTS)
+CONFIG_ARM_GIC_V3=y
+CONFIG_ARM_ARCH_TIMER=y
+
+# Dual-core Cortex-A53 SMP (Mercury6 smpctrl + Secure->NS-HYP secondary trampoline)
+CONFIG_SMP=y
+CONFIG_NR_CPUS=2
+
+# --- Console: ns16550a (reg-shift 3) via 8250 + earlycon ---
+CONFIG_SERIAL_8250=y
+CONFIG_SERIAL_8250_CONSOLE=y
+CONFIG_SERIAL_OF_PLATFORM=y
+CONFIG_SERIAL_EARLYCON=y
+
+# --- Boot via legacy uImage with appended DTB (old vendor u-boot) ---
+CONFIG_ARM_APPENDED_DTB=y
+# Ignore vendor U-Boot ATAGs (U-Boot's ATAG_MEM caps DRAM at 128 MiB even on
+# 256 MiB boards; stock Linux bypassed this via LX_MEM=0xfee0000).
+# CONFIG_ARM_ATAG_DTB_COMPAT is not set
+CONFIG_CMDLINE="console=ttyS0,115200 earlycon ignore_loglevel"
+# CONFIG_CMDLINE_FROM_BOOTLOADER is not set
+CONFIG_CMDLINE_FORCE=y
+
+# --- Embedded initramfs (RAM rootfs; no NOR driver needed) ---
+CONFIG_BLK_DEV_INITRD=y
+CONFIG_RD_GZIP=y
+CONFIG_BINFMT_SCRIPT=y
+
+# --- Core userspace-facing fs ---
+CONFIG_DEVTMPFS=y
+CONFIG_TMPFS=y
+CONFIG_PROC_FS=y
+CONFIG_SYSFS=y
+CONFIG_UNIX98_PTYS=y
+
+# --- Keep the build lean on a near-full disk: all-builtin, no modules ---
+# CONFIG_MODULES is not set
+# CONFIG_DEBUG_INFO is not set
+
+# --- Trim: drop big subsystems not needed; enable ported XVR301-04G3 drivers ---
+# Networking (Ethernet EMAC)
+CONFIG_NET=y
+CONFIG_PACKET=y
+CONFIG_UNIX=y
+CONFIG_INET=y
+CONFIG_NETDEVICES=y
+CONFIG_ETHERNET=y
+CONFIG_PHYLIB=y
+CONFIG_FIXED_PHY=y
+CONFIG_SSTAR_EMAC=y
+
+# GPIOs & LEDs
+CONFIG_GPIOLIB=y
+CONFIG_OF_GPIO=y
+CONFIG_GPIO_SYSFS=y
+CONFIG_GPIO_SSTAR_MERCURY6=y
+CONFIG_NEW_LEDS=y
+CONFIG_LEDS_CLASS=y
+CONFIG_LEDS_GPIO=y
+CONFIG_LEDS_TRIGGERS=y
+CONFIG_LEDS_TRIGGER_HEARTBEAT=y
+CONFIG_LEDS_TRIGGER_DISK=y
+CONFIG_LEDS_TRIGGER_NETDEV=y
+CONFIG_LEDS_TRIGGER_TIMER=y
+CONFIG_LEDS_TRIGGER_ONESHOT=y
+CONFIG_LEDS_TRIGGER_DEFAULT_ON=y
+
+# SPI NOR Flash (FSP + MTD + SquashFS)
+CONFIG_SPI=y
+CONFIG_SPI_MEM=y
+CONFIG_SPI_SSTAR_FSP=y
+CONFIG_MTD=y
+CONFIG_MTD_PARTITIONED_MASTER=y
+CONFIG_MTD_CMDLINE_PARTS=y
+CONFIG_MTD_OF_PARTS=y
+CONFIG_MTD_BLOCK=y
+CONFIG_MTD_SPI_NOR=y
+CONFIG_SQUASHFS=y
+
+# USB 2.0 Host (EHCI + Storage + HID mouse/keyboard)
+CONFIG_USB_SUPPORT=y
+CONFIG_USB=y
+CONFIG_USB_EHCI_HCD=y
+CONFIG_USB_EHCI_SSTAR_MERCURY6=y
+CONFIG_USB_STORAGE=y
+CONFIG_INPUT=y
+CONFIG_INPUT_MOUSEDEV=y
+CONFIG_INPUT_EVDEV=y
+CONFIG_HID=y
+CONFIG_HID_GENERIC=y
+CONFIG_USB_HID=y
+
+# SATA AHCI (SSD/HDD + filesystems)
+CONFIG_ATA=y
+CONFIG_SATA_HOST=y
+CONFIG_SATA_AHCI_PLATFORM=y
+CONFIG_AHCI_SSTAR_MERCURY6=y
+CONFIG_BLK_DEV_SD=y
+CONFIG_BLK_DEV_LOOP=y
+CONFIG_EXT4_FS=y
+CONFIG_FAT_FS=y
+CONFIG_MSDOS_FS=y
+CONFIG_VFAT_FS=y
+CONFIG_EXFAT_FS=y
+CONFIG_NLS=y
+CONFIG_NLS_CODEPAGE_437=y
+CONFIG_NLS_ISO8859_1=y
+CONFIG_NLS_UTF8=y
+
+# Keep big unused subsystems off
+# CONFIG_DRM is not set
+# CONFIG_FB is not set
+# CONFIG_MEDIA_SUPPORT is not set
+# CONFIG_SOUND is not set
+# CONFIG_WLAN is not set
+# CONFIG_WIRELESS is not set
+# CONFIG_BT is not set
+# CONFIG_MMC is not set
+# CONFIG_I2C is not set
+# CONFIG_IIO is not set
+# CONFIG_REGULATOR is not set
+# CONFIG_POWER_SUPPLY is not set
+# CONFIG_THERMAL is not set
+# CONFIG_WATCHDOG is not set
+# CONFIG_CRYPTO_HW is not set
+# CONFIG_EXT3_FS is not set
+# CONFIG_EXT2_FS is not set
+# CONFIG_XFS_FS is not set
+# CONFIG_BTRFS_FS is not set
+# CONFIG_F2FS_FS is not set
+# CONFIG_JFFS2_FS is not set
+# CONFIG_FUSE_FS is not set
+# CONFIG_SECURITY is not set
+# CONFIG_PCI is not set
+# CONFIG_PM is not set
+# CONFIG_CPU_FREQ is not set
+# CONFIG_DMADEVICES is not set
+# CONFIG_IOMMU_SUPPORT is not set
+# CONFIG_GCC_PLUGINS is not set
+# per-task SSP selects a GCC plugin that needs host gmp.h; drop it (keep -strong)
+# CONFIG_STACKPROTECTOR_PER_TASK is not set
+# CONFIG_GCC_PLUGIN_ARM_SSP_PER_TASK is not set
+# Disabling the stack protector removes the only GCC-plugin dependency entirely.
+# CONFIG_STACKPROTECTOR is not set
+# CONFIG_STACKPROTECTOR_STRONG is not set
+
+# --- Serial-only console: no virtual terminal. ---
+# With CONFIG_VT a dummy VT (tty0) is registered and steals /dev/console from
+# the UART for userspace, so init's output is discarded while kernel printk
+# still reaches ttyS0. Disabling VT makes /dev/console map to the serial port.
+# CONFIG_VT is not set

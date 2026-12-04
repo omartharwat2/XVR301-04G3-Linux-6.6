@@ -1,0 +1,8 @@
+--- a/arch/arm/mach-mstar/mstarv7.c
++++ b/arch/arm/mach-mstar/mstarv7.c
+@@ mstarv7_board_dt_compat
+ 	"mstar,infinity2m",
+ 	"mstar,infinity3",
+ 	"mstar,mercury5",
++	"sstar,mercury6",
+ 	NULL,

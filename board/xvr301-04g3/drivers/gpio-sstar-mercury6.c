@@ -1,0 +1,488 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+/*
+ * SigmaStar Mercury6 (SSC017A) GPIO controller driver
+ *
+ * Exposes all 163 Mercury6 SoC GPIOs (PM, SAR, Non-PM, UTMI, ETH) using
+ * exact per-pin RIU register offsets and bitmasks recovered from the vendor kernel.
+ */
+
+#include <linux/bitops.h>
+#include <linux/device.h>
+#include <linux/gpio/driver.h>
+#include <linux/io.h>
+#include <linux/kernel.h>
+#include <linux/module.h>
+#include <linux/of.h>
+#include <linux/platform_device.h>
+#include <linux/spinlock.h>
+
+#define DRV_NAME		"sstar-mercury6-gpio"
+#define M6_NUM_BANKS		6
+#define M6_NUM_GPIOS		163
+
+struct m6_gpio_pin {
+	u8 bank;
+	u16 oen_off;
+	u16 oen_mask;
+	u16 out_off;
+	u16 out_mask;
+	u16 in_off;
+	u16 in_mask;
+};
+
+static const struct m6_gpio_pin m6_gpio_pins[M6_NUM_GPIOS] = {
+{ 1, 0x064, 0x0004, 0x064, 0x0002, 0x064, 0x0001 }, /* 0: PAD_PM_UART_RX1 */
+	{ 1, 0x080, 0x0004, 0x080, 0x0002, 0x080, 0x0001 }, /* 1: PAD_PM_UART_TX1 */
+	{ 1, 0x084, 0x0004, 0x084, 0x0002, 0x084, 0x0001 }, /* 2: PAD_PM_UART_RX */
+	{ 1, 0x088, 0x0004, 0x088, 0x0002, 0x088, 0x0001 }, /* 3: PAD_PM_UART_TX */
+	{ 1, 0x044, 0x0004, 0x044, 0x0002, 0x044, 0x0001 }, /* 4: PAD_PM_I2CM_SCL */
+	{ 1, 0x048, 0x0004, 0x048, 0x0002, 0x048, 0x0001 }, /* 5: PAD_PM_I2CM_SDA */
+	{ 1, 0x000, 0x0004, 0x000, 0x0002, 0x000, 0x0001 }, /* 6: PAD_PM_GPIO0 */
+	{ 1, 0x004, 0x0004, 0x004, 0x0002, 0x004, 0x0001 }, /* 7: PAD_PM_GPIO1 */
+	{ 1, 0x008, 0x0004, 0x008, 0x0002, 0x008, 0x0001 }, /* 8: PAD_PM_GPIO2 */
+	{ 1, 0x00c, 0x0004, 0x00c, 0x0002, 0x00c, 0x0001 }, /* 9: PAD_PM_GPIO3 */
+	{ 1, 0x010, 0x0004, 0x010, 0x0002, 0x010, 0x0001 }, /* 10: PAD_PM_GPIO4 */
+	{ 1, 0x014, 0x0004, 0x014, 0x0002, 0x014, 0x0001 }, /* 11: PAD_PM_GPIO5 */
+	{ 1, 0x018, 0x0004, 0x018, 0x0002, 0x018, 0x0001 }, /* 12: PAD_PM_GPIO6 */
+	{ 1, 0x01c, 0x0004, 0x01c, 0x0002, 0x01c, 0x0001 }, /* 13: PAD_PM_GPIO7 */
+	{ 1, 0x04c, 0x0004, 0x04c, 0x0002, 0x04c, 0x0001 }, /* 14: PAD_PM_SPI_CZ */
+	{ 1, 0x050, 0x0004, 0x050, 0x0002, 0x050, 0x0001 }, /* 15: PAD_PM_SPI_CK */
+	{ 1, 0x054, 0x0004, 0x054, 0x0002, 0x054, 0x0001 }, /* 16: PAD_PM_SPI_DI */
+	{ 1, 0x058, 0x0004, 0x058, 0x0002, 0x058, 0x0001 }, /* 17: PAD_PM_SPI_DO */
+	{ 1, 0x05c, 0x0004, 0x05c, 0x0002, 0x05c, 0x0001 }, /* 18: PAD_PM_SPI_WPZ */
+	{ 1, 0x060, 0x0004, 0x060, 0x0002, 0x060, 0x0001 }, /* 19: PAD_PM_SPI_HLD */
+	{ 1, 0x08c, 0x0004, 0x08c, 0x0002, 0x08c, 0x0001 }, /* 20: PAD_PM_IRIN */
+	{ 0, 0x044, 0x0100, 0x048, 0x0001, 0x048, 0x0100 }, /* 21: PAD_SAR_GPIO0 */
+	{ 0, 0x044, 0x0200, 0x048, 0x0002, 0x048, 0x0200 }, /* 22: PAD_SAR_GPIO1 */
+	{ 0, 0x044, 0x0400, 0x048, 0x0004, 0x048, 0x0400 }, /* 23: PAD_SAR_GPIO2 */
+	{ 0, 0x044, 0x0800, 0x048, 0x0008, 0x048, 0x0800 }, /* 24: PAD_SAR_GPIO3 */
+	{ 2, 0x400, 0x0004, 0x400, 0x0002, 0x400, 0x0001 }, /* 25: PAD_SD0_CDZ */
+	{ 2, 0x404, 0x0004, 0x404, 0x0002, 0x404, 0x0001 }, /* 26: PAD_SD0_D1 */
+	{ 2, 0x408, 0x0004, 0x408, 0x0002, 0x408, 0x0001 }, /* 27: PAD_SD0_D0 */
+	{ 2, 0x40c, 0x0004, 0x40c, 0x0002, 0x40c, 0x0001 }, /* 28: PAD_SD0_CLK */
+	{ 2, 0x410, 0x0004, 0x410, 0x0002, 0x410, 0x0001 }, /* 29: PAD_SD0_CMD */
+	{ 2, 0x414, 0x0004, 0x414, 0x0002, 0x414, 0x0001 }, /* 30: PAD_SD0_D3 */
+	{ 2, 0x418, 0x0004, 0x418, 0x0002, 0x418, 0x0001 }, /* 31: PAD_SD0_D2 */
+	{ 2, 0x41c, 0x0004, 0x41c, 0x0002, 0x41c, 0x0001 }, /* 32: PAD_FUART_RX */
+	{ 2, 0x420, 0x0004, 0x420, 0x0002, 0x420, 0x0001 }, /* 33: PAD_FUART_TX */
+	{ 2, 0x424, 0x0004, 0x424, 0x0002, 0x424, 0x0001 }, /* 34: PAD_FUART_CTS */
+	{ 2, 0x428, 0x0004, 0x428, 0x0002, 0x428, 0x0001 }, /* 35: PAD_FUART_RTS */
+	{ 2, 0x42c, 0x0004, 0x42c, 0x0002, 0x42c, 0x0001 }, /* 36: PAD_I2C0_SCL */
+	{ 2, 0x430, 0x0004, 0x430, 0x0002, 0x430, 0x0001 }, /* 37: PAD_I2C0_SDA */
+	{ 2, 0x434, 0x0004, 0x434, 0x0002, 0x434, 0x0001 }, /* 38: PAD_ETH_LED0 */
+	{ 2, 0x438, 0x0004, 0x438, 0x0002, 0x438, 0x0001 }, /* 39: PAD_ETH_LED1 */
+	{ 2, 0x43c, 0x0004, 0x43c, 0x0002, 0x43c, 0x0001 }, /* 40: PAD_SPI0_DO */
+	{ 2, 0x440, 0x0004, 0x440, 0x0002, 0x440, 0x0001 }, /* 41: PAD_SPI0_DI */
+	{ 2, 0x444, 0x0004, 0x444, 0x0002, 0x444, 0x0001 }, /* 42: PAD_SPI0_CK */
+	{ 2, 0x448, 0x0004, 0x448, 0x0002, 0x448, 0x0001 }, /* 43: PAD_SPI0_CZ */
+	{ 2, 0x44c, 0x0004, 0x44c, 0x0002, 0x44c, 0x0001 }, /* 44: PAD_GPIO0 */
+	{ 2, 0x450, 0x0004, 0x450, 0x0002, 0x450, 0x0001 }, /* 45: PAD_GPIO1 */
+	{ 2, 0x454, 0x0004, 0x454, 0x0002, 0x454, 0x0001 }, /* 46: PAD_GPIO2 */
+	{ 2, 0x458, 0x0004, 0x458, 0x0002, 0x458, 0x0001 }, /* 47: PAD_GPIO3 */
+	{ 2, 0x45c, 0x0004, 0x45c, 0x0002, 0x45c, 0x0001 }, /* 48: PAD_GPIO4 */
+	{ 2, 0x460, 0x0004, 0x460, 0x0002, 0x460, 0x0001 }, /* 49: PAD_GPIO5 */
+	{ 2, 0x464, 0x0004, 0x464, 0x0002, 0x464, 0x0001 }, /* 50: PAD_GPIO6 */
+	{ 2, 0x468, 0x0004, 0x468, 0x0002, 0x468, 0x0001 }, /* 51: PAD_GPIO7 */
+	{ 2, 0x46c, 0x0004, 0x46c, 0x0002, 0x46c, 0x0001 }, /* 52: PAD_SR0_IO00 */
+	{ 2, 0x470, 0x0004, 0x470, 0x0002, 0x470, 0x0001 }, /* 53: PAD_SR0_IO01 */
+	{ 2, 0x474, 0x0004, 0x474, 0x0002, 0x474, 0x0001 }, /* 54: PAD_SR0_IO02 */
+	{ 2, 0x478, 0x0004, 0x478, 0x0002, 0x478, 0x0001 }, /* 55: PAD_SR0_IO03 */
+	{ 2, 0x47c, 0x0004, 0x47c, 0x0002, 0x47c, 0x0001 }, /* 56: PAD_SR0_IO04 */
+	{ 2, 0x480, 0x0004, 0x480, 0x0002, 0x480, 0x0001 }, /* 57: PAD_SR0_IO05 */
+	{ 2, 0x484, 0x0004, 0x484, 0x0002, 0x484, 0x0001 }, /* 58: PAD_SR0_IO06 */
+	{ 2, 0x488, 0x0004, 0x488, 0x0002, 0x488, 0x0001 }, /* 59: PAD_SR0_IO07 */
+	{ 2, 0x48c, 0x0004, 0x48c, 0x0002, 0x48c, 0x0001 }, /* 60: PAD_SR0_IO08 */
+	{ 2, 0x490, 0x0004, 0x490, 0x0002, 0x490, 0x0001 }, /* 61: PAD_SR0_IO09 */
+	{ 2, 0x494, 0x0004, 0x494, 0x0002, 0x494, 0x0001 }, /* 62: PAD_SR0_IO10 */
+	{ 2, 0x498, 0x0004, 0x498, 0x0002, 0x498, 0x0001 }, /* 63: PAD_SR0_IO11 */
+	{ 2, 0x49c, 0x0004, 0x49c, 0x0002, 0x49c, 0x0001 }, /* 64: PAD_SR0_IO12 */
+	{ 2, 0x4a0, 0x0004, 0x4a0, 0x0002, 0x4a0, 0x0001 }, /* 65: PAD_SR0_IO13 */
+	{ 2, 0x4a4, 0x0004, 0x4a4, 0x0002, 0x4a4, 0x0001 }, /* 66: PAD_SR0_IO14 */
+	{ 2, 0x4a8, 0x0004, 0x4a8, 0x0002, 0x4a8, 0x0001 }, /* 67: PAD_SR0_IO15 */
+	{ 2, 0x4ac, 0x0004, 0x4ac, 0x0002, 0x4ac, 0x0001 }, /* 68: PAD_SR0_IO16 */
+	{ 2, 0x4b0, 0x0004, 0x4b0, 0x0002, 0x4b0, 0x0001 }, /* 69: PAD_SR0_IO17 */
+	{ 2, 0x4b4, 0x0004, 0x4b4, 0x0002, 0x4b4, 0x0001 }, /* 70: PAD_SR0_IO18 */
+	{ 2, 0x4b8, 0x0004, 0x4b8, 0x0002, 0x4b8, 0x0001 }, /* 71: PAD_SR0_IO19 */
+	{ 2, 0x4bc, 0x0004, 0x4bc, 0x0002, 0x4bc, 0x0001 }, /* 72: PAD_SR1_IO00 */
+	{ 2, 0x4c0, 0x0004, 0x4c0, 0x0002, 0x4c0, 0x0001 }, /* 73: PAD_SR1_IO01 */
+	{ 2, 0x4c4, 0x0004, 0x4c4, 0x0002, 0x4c4, 0x0001 }, /* 74: PAD_SR1_IO02 */
+	{ 2, 0x4c8, 0x0004, 0x4c8, 0x0002, 0x4c8, 0x0001 }, /* 75: PAD_SR1_IO03 */
+	{ 2, 0x4cc, 0x0004, 0x4cc, 0x0002, 0x4cc, 0x0001 }, /* 76: PAD_SR1_IO04 */
+	{ 2, 0x4d0, 0x0004, 0x4d0, 0x0002, 0x4d0, 0x0001 }, /* 77: PAD_SR1_IO05 */
+	{ 2, 0x4d4, 0x0004, 0x4d4, 0x0002, 0x4d4, 0x0001 }, /* 78: PAD_SR1_IO06 */
+	{ 2, 0x4d8, 0x0004, 0x4d8, 0x0002, 0x4d8, 0x0001 }, /* 79: PAD_SR1_IO07 */
+	{ 2, 0x4dc, 0x0004, 0x4dc, 0x0002, 0x4dc, 0x0001 }, /* 80: PAD_SR1_IO08 */
+	{ 2, 0x4e0, 0x0004, 0x4e0, 0x0002, 0x4e0, 0x0001 }, /* 81: PAD_SR1_IO09 */
+	{ 2, 0x4e4, 0x0004, 0x4e4, 0x0002, 0x4e4, 0x0001 }, /* 82: PAD_SR1_IO10 */
+	{ 2, 0x4e8, 0x0004, 0x4e8, 0x0002, 0x4e8, 0x0001 }, /* 83: PAD_SR1_IO11 */
+	{ 2, 0x4ec, 0x0004, 0x4ec, 0x0002, 0x4ec, 0x0001 }, /* 84: PAD_SR1_IO12 */
+	{ 2, 0x4f0, 0x0004, 0x4f0, 0x0002, 0x4f0, 0x0001 }, /* 85: PAD_SR1_IO13 */
+	{ 2, 0x4f4, 0x0004, 0x4f4, 0x0002, 0x4f4, 0x0001 }, /* 86: PAD_SR1_IO14 */
+	{ 2, 0x4f8, 0x0004, 0x4f8, 0x0002, 0x4f8, 0x0001 }, /* 87: PAD_SR1_IO15 */
+	{ 2, 0x4fc, 0x0004, 0x4fc, 0x0002, 0x4fc, 0x0001 }, /* 88: PAD_SR1_IO16 */
+	{ 2, 0x500, 0x0004, 0x500, 0x0002, 0x500, 0x0001 }, /* 89: PAD_SR1_IO17 */
+	{ 2, 0x504, 0x0004, 0x504, 0x0002, 0x504, 0x0001 }, /* 90: PAD_SR1_IO18 */
+	{ 2, 0x508, 0x0004, 0x508, 0x0002, 0x508, 0x0001 }, /* 91: PAD_SR1_IO19 */
+	{ 2, 0x50c, 0x0004, 0x50c, 0x0002, 0x50c, 0x0001 }, /* 92: PAD_TX0_IO00 */
+	{ 2, 0x510, 0x0004, 0x510, 0x0002, 0x510, 0x0001 }, /* 93: PAD_TX0_IO01 */
+	{ 2, 0x514, 0x0004, 0x514, 0x0002, 0x514, 0x0001 }, /* 94: PAD_TX0_IO02 */
+	{ 2, 0x518, 0x0004, 0x518, 0x0002, 0x518, 0x0001 }, /* 95: PAD_TX0_IO03 */
+	{ 2, 0x51c, 0x0004, 0x51c, 0x0002, 0x51c, 0x0001 }, /* 96: PAD_TX0_IO04 */
+	{ 2, 0x520, 0x0004, 0x520, 0x0002, 0x520, 0x0001 }, /* 97: PAD_TX0_IO05 */
+	{ 2, 0x524, 0x0004, 0x524, 0x0002, 0x524, 0x0001 }, /* 98: PAD_TX0_IO06 */
+	{ 2, 0x528, 0x0004, 0x528, 0x0002, 0x528, 0x0001 }, /* 99: PAD_TX0_IO07 */
+	{ 2, 0x52c, 0x0004, 0x52c, 0x0002, 0x52c, 0x0001 }, /* 100: PAD_TX0_IO08 */
+	{ 2, 0x530, 0x0004, 0x530, 0x0002, 0x530, 0x0001 }, /* 101: PAD_TX0_IO09 */
+	{ 2, 0x534, 0x0004, 0x534, 0x0002, 0x534, 0x0001 }, /* 102: PAD_TTL0 */
+	{ 2, 0x538, 0x0004, 0x538, 0x0002, 0x538, 0x0001 }, /* 103: PAD_TTL1 */
+	{ 2, 0x53c, 0x0004, 0x53c, 0x0002, 0x53c, 0x0001 }, /* 104: PAD_TTL2 */
+	{ 2, 0x540, 0x0004, 0x540, 0x0002, 0x540, 0x0001 }, /* 105: PAD_TTL3 */
+	{ 2, 0x544, 0x0004, 0x544, 0x0002, 0x544, 0x0001 }, /* 106: PAD_TTL4 */
+	{ 2, 0x548, 0x0004, 0x548, 0x0002, 0x548, 0x0001 }, /* 107: PAD_TTL5 */
+	{ 2, 0x54c, 0x0004, 0x54c, 0x0002, 0x54c, 0x0001 }, /* 108: PAD_TTL6 */
+	{ 2, 0x550, 0x0004, 0x550, 0x0002, 0x550, 0x0001 }, /* 109: PAD_TTL7 */
+	{ 2, 0x554, 0x0004, 0x554, 0x0002, 0x554, 0x0001 }, /* 110: PAD_TTL8 */
+	{ 2, 0x558, 0x0004, 0x558, 0x0002, 0x558, 0x0001 }, /* 111: PAD_TTL9 */
+	{ 2, 0x55c, 0x0004, 0x55c, 0x0002, 0x55c, 0x0001 }, /* 112: PAD_TTL10 */
+	{ 2, 0x560, 0x0004, 0x560, 0x0002, 0x560, 0x0001 }, /* 113: PAD_TTL11 */
+	{ 2, 0x564, 0x0004, 0x564, 0x0002, 0x564, 0x0001 }, /* 114: PAD_TTL12 */
+	{ 2, 0x568, 0x0004, 0x568, 0x0002, 0x568, 0x0001 }, /* 115: PAD_TTL13 */
+	{ 2, 0x56c, 0x0004, 0x56c, 0x0002, 0x56c, 0x0001 }, /* 116: PAD_TTL14 */
+	{ 2, 0x570, 0x0004, 0x570, 0x0002, 0x570, 0x0001 }, /* 117: PAD_TTL15 */
+	{ 2, 0x574, 0x0004, 0x574, 0x0002, 0x574, 0x0001 }, /* 118: PAD_TTL16 */
+	{ 2, 0x578, 0x0004, 0x578, 0x0002, 0x578, 0x0001 }, /* 119: PAD_TTL17 */
+	{ 2, 0x57c, 0x0004, 0x57c, 0x0002, 0x57c, 0x0001 }, /* 120: PAD_TTL18 */
+	{ 2, 0x580, 0x0004, 0x580, 0x0002, 0x580, 0x0001 }, /* 121: PAD_TTL19 */
+	{ 2, 0x584, 0x0004, 0x584, 0x0002, 0x584, 0x0001 }, /* 122: PAD_TTL20 */
+	{ 2, 0x588, 0x0004, 0x588, 0x0002, 0x588, 0x0001 }, /* 123: PAD_TTL21 */
+	{ 2, 0x58c, 0x0004, 0x58c, 0x0002, 0x58c, 0x0001 }, /* 124: PAD_TTL22 */
+	{ 2, 0x590, 0x0004, 0x590, 0x0002, 0x590, 0x0001 }, /* 125: PAD_TTL23 */
+	{ 2, 0x594, 0x0004, 0x594, 0x0002, 0x594, 0x0001 }, /* 126: PAD_TTL24 */
+	{ 2, 0x598, 0x0004, 0x598, 0x0002, 0x598, 0x0001 }, /* 127: PAD_TTL25 */
+	{ 2, 0x59c, 0x0004, 0x59c, 0x0002, 0x59c, 0x0001 }, /* 128: PAD_TTL26 */
+	{ 2, 0x5a0, 0x0004, 0x5a0, 0x0002, 0x5a0, 0x0001 }, /* 129: PAD_TTL27 */
+	{ 2, 0x5a4, 0x0004, 0x5a4, 0x0002, 0x5a4, 0x0001 }, /* 130: PAD_SATA_GPIO */
+	{ 2, 0x5a8, 0x0004, 0x5a8, 0x0002, 0x5a8, 0x0001 }, /* 131: PAD_HDMITX_HPD */
+	{ 2, 0x5ac, 0x0004, 0x5ac, 0x0002, 0x5ac, 0x0001 }, /* 132: PAD_HDMITX_SDA */
+	{ 2, 0x5b0, 0x0004, 0x5b0, 0x0002, 0x5b0, 0x0001 }, /* 133: PAD_HDMITX_SCL */
+	{ 2, 0x5b4, 0x0004, 0x5b4, 0x0002, 0x5b4, 0x0001 }, /* 134: PAD_VSYNC_OUT */
+	{ 2, 0x5b8, 0x0004, 0x5b8, 0x0002, 0x5b8, 0x0001 }, /* 135: PAD_HSYNC_OUT */
+	{ 2, 0x5bc, 0x0004, 0x5bc, 0x0002, 0x5bc, 0x0001 }, /* 136: PAD_GPIO8 */
+	{ 2, 0x5c0, 0x0004, 0x5c0, 0x0002, 0x5c0, 0x0001 }, /* 137: PAD_GPIO9 */
+	{ 2, 0x5c4, 0x0004, 0x5c4, 0x0002, 0x5c4, 0x0001 }, /* 138: PAD_GPIO10 */
+	{ 2, 0x5c8, 0x0004, 0x5c8, 0x0002, 0x5c8, 0x0001 }, /* 139: PAD_GPIO11 */
+	{ 2, 0x5cc, 0x0004, 0x5cc, 0x0002, 0x5cc, 0x0001 }, /* 140: PAD_GPIO12 */
+	{ 2, 0x5d0, 0x0004, 0x5d0, 0x0002, 0x5d0, 0x0001 }, /* 141: PAD_GPIO13 */
+	{ 2, 0x5d4, 0x0004, 0x5d4, 0x0002, 0x5d4, 0x0001 }, /* 142: PAD_GPIO14 */
+	{ 2, 0x5d8, 0x0004, 0x5d8, 0x0002, 0x5d8, 0x0001 }, /* 143: PAD_GPIO15 */
+	{ 2, 0x5dc, 0x0004, 0x5dc, 0x0002, 0x5dc, 0x0001 }, /* 144: PAD_GPIO16 */
+	{ 2, 0x5e0, 0x0004, 0x5e0, 0x0002, 0x5e0, 0x0001 }, /* 145: PAD_SD_GPIO0 */
+	{ 2, 0x5e4, 0x0004, 0x5e4, 0x0002, 0x5e4, 0x0001 }, /* 146: PAD_SD1_GPIO0 */
+	{ 2, 0x5e8, 0x0004, 0x5e8, 0x0002, 0x5e8, 0x0001 }, /* 147: PAD_SD1_GPIO1 */
+	{ 2, 0x5ec, 0x0004, 0x5ec, 0x0002, 0x5ec, 0x0001 }, /* 148: PAD_SD1_CDZ */
+	{ 2, 0x5f0, 0x0004, 0x5f0, 0x0002, 0x5f0, 0x0001 }, /* 149: PAD_SD1_D1 */
+	{ 2, 0x5f4, 0x0004, 0x5f4, 0x0002, 0x5f4, 0x0001 }, /* 150: PAD_SD1_D0 */
+	{ 2, 0x5f8, 0x0004, 0x5f8, 0x0002, 0x5f8, 0x0001 }, /* 151: PAD_SD1_CLK */
+	{ 2, 0x5fc, 0x0004, 0x5fc, 0x0002, 0x5fc, 0x0001 }, /* 152: PAD_SD1_CMD */
+	{ 2, 0x000, 0x0004, 0x000, 0x0002, 0x000, 0x0001 }, /* 153: PAD_SD1_D3 */
+	{ 2, 0x004, 0x0004, 0x004, 0x0002, 0x004, 0x0001 }, /* 154: PAD_SD1_D2 */
+	{ 5, 0x1c4, 0x0010, 0x1c8, 0x0001, 0x1c8, 0x0010 }, /* 155: PAD_ETH_RN */
+	{ 5, 0x1c4, 0x0020, 0x1c8, 0x0002, 0x1c8, 0x0020 }, /* 156: PAD_ETH_RP */
+	{ 5, 0x1c4, 0x0040, 0x1c8, 0x0004, 0x1c8, 0x0040 }, /* 157: PAD_ETH_TN */
+	{ 5, 0x1c4, 0x0080, 0x1c8, 0x0008, 0x1c8, 0x0080 }, /* 158: PAD_ETH_TP */
+	{ 3, 0x014, 0x0010, 0x014, 0x0004, 0x060, 0x2000 }, /* 159: PAD_DM_P0 */
+	{ 3, 0x014, 0x0020, 0x014, 0x0008, 0x060, 0x1000 }, /* 160: PAD_DP_P0 */
+	{ 4, 0x014, 0x0010, 0x014, 0x0004, 0x060, 0x2000 }, /* 161: PAD_DM_P1 */
+	{ 4, 0x014, 0x0020, 0x014, 0x0008, 0x060, 0x1000 }, /* 162: PAD_DP_P1 */
+};
+
+static const char * const m6_gpio_names[M6_NUM_GPIOS] = {
+"PAD_PM_UART_RX1",
+	"PAD_PM_UART_TX1",
+	"PAD_PM_UART_RX",
+	"PAD_PM_UART_TX",
+	"PAD_PM_I2CM_SCL",
+	"PAD_PM_I2CM_SDA",
+	"PAD_PM_GPIO0",
+	"PAD_PM_GPIO1",
+	"PAD_PM_GPIO2",
+	"PAD_PM_GPIO3",
+	"PAD_PM_GPIO4",
+	"PAD_PM_GPIO5",
+	"PAD_PM_GPIO6",
+	"PAD_PM_GPIO7",
+	"PAD_PM_SPI_CZ",
+	"PAD_PM_SPI_CK",
+	"PAD_PM_SPI_DI",
+	"PAD_PM_SPI_DO",
+	"PAD_PM_SPI_WPZ",
+	"PAD_PM_SPI_HLD",
+	"PAD_PM_IRIN",
+	"PAD_SAR_GPIO0",
+	"PAD_SAR_GPIO1",
+	"PAD_SAR_GPIO2",
+	"PAD_SAR_GPIO3",
+	"PAD_SD0_CDZ",
+	"PAD_SD0_D1",
+	"PAD_SD0_D0",
+	"PAD_SD0_CLK",
+	"PAD_SD0_CMD",
+	"PAD_SD0_D3",
+	"PAD_SD0_D2",
+	"PAD_FUART_RX",
+	"PAD_FUART_TX",
+	"PAD_FUART_CTS",
+	"PAD_FUART_RTS",
+	"PAD_I2C0_SCL",
+	"PAD_I2C0_SDA",
+	"PAD_ETH_LED0",
+	"PAD_ETH_LED1",
+	"PAD_SPI0_DO",
+	"PAD_SPI0_DI",
+	"PAD_SPI0_CK",
+	"PAD_SPI0_CZ",
+	"PAD_GPIO0",
+	"PAD_GPIO1",
+	"PAD_GPIO2",
+	"PAD_GPIO3",
+	"PAD_GPIO4",
+	"PAD_GPIO5",
+	"PAD_GPIO6",
+	"PAD_GPIO7",
+	"PAD_SR0_IO00",
+	"PAD_SR0_IO01",
+	"PAD_SR0_IO02",
+	"PAD_SR0_IO03",
+	"PAD_SR0_IO04",
+	"PAD_SR0_IO05",
+	"PAD_SR0_IO06",
+	"PAD_SR0_IO07",
+	"PAD_SR0_IO08",
+	"PAD_SR0_IO09",
+	"PAD_SR0_IO10",
+	"PAD_SR0_IO11",
+	"PAD_SR0_IO12",
+	"PAD_SR0_IO13",
+	"PAD_SR0_IO14",
+	"PAD_SR0_IO15",
+	"PAD_SR0_IO16",
+	"PAD_SR0_IO17",
+	"PAD_SR0_IO18",
+	"PAD_SR0_IO19",
+	"PAD_SR1_IO00",
+	"PAD_SR1_IO01",
+	"PAD_SR1_IO02",
+	"PAD_SR1_IO03",
+	"PAD_SR1_IO04",
+	"PAD_SR1_IO05",
+	"PAD_SR1_IO06",
+	"PAD_SR1_IO07",
+	"PAD_SR1_IO08",
+	"PAD_SR1_IO09",
+	"PAD_SR1_IO10",
+	"PAD_SR1_IO11",
+	"PAD_SR1_IO12",
+	"PAD_SR1_IO13",
+	"PAD_SR1_IO14",
+	"PAD_SR1_IO15",
+	"PAD_SR1_IO16",
+	"PAD_SR1_IO17",
+	"PAD_SR1_IO18",
+	"PAD_SR1_IO19",
+	"PAD_TX0_IO00",
+	"PAD_TX0_IO01",
+	"PAD_TX0_IO02",
+	"PAD_TX0_IO03",
+	"PAD_TX0_IO04",
+	"PAD_TX0_IO05",
+	"PAD_TX0_IO06",
+	"PAD_TX0_IO07",
+	"PAD_TX0_IO08",
+	"PAD_TX0_IO09",
+	"PAD_TTL0",
+	"PAD_TTL1",
+	"PAD_TTL2",
+	"PAD_TTL3",
+	"PAD_TTL4",
+	"PAD_TTL5",
+	"PAD_TTL6",
+	"PAD_TTL7",
+	"PAD_TTL8",
+	"PAD_TTL9",
+	"PAD_TTL10",
+	"PAD_TTL11",
+	"PAD_TTL12",
+	"PAD_TTL13",
+	"PAD_TTL14",
+	"PAD_TTL15",
+	"PAD_TTL16",
+	"PAD_TTL17",
+	"PAD_TTL18",
+	"PAD_TTL19",
+	"PAD_TTL20",
+	"PAD_TTL21",
+	"PAD_TTL22",
+	"PAD_TTL23",
+	"PAD_TTL24",
+	"PAD_TTL25",
+	"PAD_TTL26",
+	"PAD_TTL27",
+	"PAD_SATA_GPIO",
+	"PAD_HDMITX_HPD",
+	"PAD_HDMITX_SDA",
+	"PAD_HDMITX_SCL",
+	"PAD_VSYNC_OUT",
+	"PAD_HSYNC_OUT",
+	"PAD_GPIO8",
+	"PAD_GPIO9",
+	"PAD_GPIO10",
+	"PAD_GPIO11",
+	"PAD_GPIO12",
+	"PAD_GPIO13",
+	"PAD_GPIO14",
+	"PAD_GPIO15",
+	"PAD_GPIO16",
+	"PAD_SD_GPIO0",
+	"PAD_SD1_GPIO0",
+	"PAD_SD1_GPIO1",
+	"PAD_SD1_CDZ",
+	"PAD_SD1_D1",
+	"PAD_SD1_D0",
+	"PAD_SD1_CLK",
+	"PAD_SD1_CMD",
+	"PAD_SD1_D3",
+	"PAD_SD1_D2",
+	"PAD_ETH_RN",
+	"PAD_ETH_RP",
+	"PAD_ETH_TN",
+	"PAD_ETH_TP",
+	"PAD_DM_P0",
+	"PAD_DP_P0",
+	"PAD_DM_P1",
+	"PAD_DP_P1",
+};
+
+struct m6_gpio {
+	struct gpio_chip gc;
+	void __iomem *banks[M6_NUM_BANKS];
+	spinlock_t lock;
+};
+
+static void m6_gpio_rmw(struct m6_gpio *priv, u8 bank, u16 off, u16 mask, bool set)
+{
+	unsigned long flags;
+	void __iomem *reg = priv->banks[bank] + off;
+	u16 val;
+
+	spin_lock_irqsave(&priv->lock, flags);
+	val = readw(reg);
+	if (set)
+		val |= mask;
+	else
+		val &= ~mask;
+	writew(val, reg);
+	spin_unlock_irqrestore(&priv->lock, flags);
+}
+
+static int m6_gpio_get_direction(struct gpio_chip *gc, unsigned int offset)
+{
+	struct m6_gpio *priv = gpiochip_get_data(gc);
+	const struct m6_gpio_pin *p = &m6_gpio_pins[offset];
+	u16 val = readw(priv->banks[p->bank] + p->oen_off);
+
+	/* OEN bit is active-low (0 = output, 1 = input). */
+	return (val & p->oen_mask) ? GPIO_LINE_DIRECTION_IN : GPIO_LINE_DIRECTION_OUT;
+}
+
+static int m6_gpio_direction_input(struct gpio_chip *gc, unsigned int offset)
+{
+	struct m6_gpio *priv = gpiochip_get_data(gc);
+	const struct m6_gpio_pin *p = &m6_gpio_pins[offset];
+
+	m6_gpio_rmw(priv, p->bank, p->oen_off, p->oen_mask, true);
+	return 0;
+}
+
+static int m6_gpio_direction_output(struct gpio_chip *gc, unsigned int offset,
+				    int value)
+{
+	struct m6_gpio *priv = gpiochip_get_data(gc);
+	const struct m6_gpio_pin *p = &m6_gpio_pins[offset];
+
+	m6_gpio_rmw(priv, p->bank, p->out_off, p->out_mask, !!value);
+	m6_gpio_rmw(priv, p->bank, p->oen_off, p->oen_mask, false);
+	return 0;
+}
+
+static int m6_gpio_get(struct gpio_chip *gc, unsigned int offset)
+{
+	struct m6_gpio *priv = gpiochip_get_data(gc);
+	const struct m6_gpio_pin *p = &m6_gpio_pins[offset];
+	u16 val = readw(priv->banks[p->bank] + p->in_off);
+
+	return !!(val & p->in_mask);
+}
+
+static void m6_gpio_set(struct gpio_chip *gc, unsigned int offset, int value)
+{
+	struct m6_gpio *priv = gpiochip_get_data(gc);
+	const struct m6_gpio_pin *p = &m6_gpio_pins[offset];
+
+	m6_gpio_rmw(priv, p->bank, p->out_off, p->out_mask, !!value);
+}
+
+static int m6_gpio_probe(struct platform_device *pdev)
+{
+	struct device *dev = &pdev->dev;
+	struct m6_gpio *priv;
+	int i;
+
+	priv = devm_kzalloc(dev, sizeof(*priv), GFP_KERNEL);
+	if (!priv)
+		return -ENOMEM;
+
+	spin_lock_init(&priv->lock);
+
+	for (i = 0; i < M6_NUM_BANKS; i++) {
+		struct resource *res = platform_get_resource(pdev, IORESOURCE_MEM, i);
+
+		if (!res)
+			return -ENODEV;
+		/* Shared RIU banks may overlap other peripheral mappings; avoid request_mem_region. */
+		priv->banks[i] = devm_ioremap(dev, res->start, resource_size(res));
+		if (!priv->banks[i])
+			return -ENOMEM;
+	}
+
+	priv->gc.label = dev_name(dev);
+	priv->gc.parent = dev;
+	priv->gc.owner = THIS_MODULE;
+	priv->gc.base = 0;
+	priv->gc.ngpio = M6_NUM_GPIOS;
+	priv->gc.names = m6_gpio_names;
+	priv->gc.get_direction = m6_gpio_get_direction;
+	priv->gc.direction_input = m6_gpio_direction_input;
+	priv->gc.direction_output = m6_gpio_direction_output;
+	priv->gc.get = m6_gpio_get;
+	priv->gc.set = m6_gpio_set;
+
+	return devm_gpiochip_add_data(dev, &priv->gc, priv);
+}
+
+static const struct of_device_id m6_gpio_of_match[] = {
+	{ .compatible = "sstar,mercury6-gpio" },
+	{ /* sentinel */ }
+};
+MODULE_DEVICE_TABLE(of, m6_gpio_of_match);
+
+static struct platform_driver m6_gpio_driver = {
+	.probe = m6_gpio_probe,
+	.driver = {
+		.name = DRV_NAME,
+		.of_match_table = m6_gpio_of_match,
+	},
+};
+builtin_platform_driver(m6_gpio_driver);
+
+MODULE_DESCRIPTION("SigmaStar Mercury6 GPIO controller driver");
+MODULE_LICENSE("GPL");

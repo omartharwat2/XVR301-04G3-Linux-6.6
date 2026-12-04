@@ -1,0 +1,14 @@
+#!/bin/sh
+# Sound the XVR301 GPIO buzzer for N milliseconds (default 150 ms).
+MS="${1:-150}"
+LED="/sys/class/leds/xvr301:buzzer/brightness"
+
+if [ ! -w "$LED" ]; then
+	echo "buzzer sysfs not found ($LED)" >&2
+	exit 1
+fi
+
+echo 1 > "$LED"
+usleep "$((MS * 1000))"
+echo 0 > "$LED"
+

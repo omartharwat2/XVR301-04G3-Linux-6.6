@@ -1,0 +1,30 @@
+{
+  "built": "2026-12-04 13:22:15",
+  "linux": "6.6.163",
+  "busybox": "1.38.0",
+  "toolchain": "armv7-eabihf--musl--stable-2020.08-1",
+  "kernel_load": "0x20008000",
+  "shim_zoff": "0x400",
+  "artifacts": {
+    "Program.mainline.bin": {
+      "size": 12318819,
+      "sha256": "50d01c7f9f5a759189d421a28b354036cb940681a3425c3976a79e2a3a62c5a1"
+    },
+    "uImage.mainline": {
+      "size": 11536557,
+      "sha256": "58ed4903df342ef8799367b110015418b4471ccae812eeb05eea2697a2dd928a"
+    },
+    "zImage.mainline": {
+      "size": 11530752,
+      "sha256": "29545aba8d554c8377a7e724ea32c09b5384a11265cf98db8461958de3044a40"
+    },
+    "mercury6-xvr301.dtb": {
+      "size": 4717,
+      "sha256": "e16e74b9caed746999c17c7540e34718d97c8f25759df9819c994c7fb0be665b"
+    },
+    "busybox": {
+      "size": 1229988,
+      "sha256": "75a3b8a063b670f76ecd2507d66d7e4136132c1fbc274fbb8d0545e094817b8a"
+    }
+  }
+}

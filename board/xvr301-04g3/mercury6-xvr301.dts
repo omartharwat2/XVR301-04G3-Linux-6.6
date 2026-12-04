@@ -1,0 +1,308 @@
+/dts-v1/;
+
+/*
+ * Minimal mainline-Linux board DT for UNIVIEW XVR301-04G3
+ * SoC: SigmaStar "Mercury6" SSC017A-S01A-S (2x Cortex-A53, AArch32)
+ *
+ * Stage-1 bring-up: serial console only. Addresses recovered from the
+ * stock vendor device tree (board/xvr301-04g3/reference/stock-board.dts)
+ * and the mainline mstar-v7.dtsi bindings. The UART routes through the
+ * MStar/SigmaStar pass-through interrupt controller (mstar,mst-intc at
+ * 0x1f201350 -> GIC SPI 32+34=66) for interrupt-driven TX/RX.
+ */
+
+/ {
+	#address-cells = <1>;
+	#size-cells = <1>;
+	model = "UNIVIEW XVR301-04G3 (SigmaStar Mercury6)";
+	compatible = "sstar,mercury6";
+	interrupt-parent = <&gic>;
+
+	chosen {
+		stdout-path = "serial0:115200n8";
+		bootargs = "console=ttyS0,115200 earlycon panic=10";
+	};
+
+	aliases {
+		serial0 = &uart0;
+	};
+
+	memory@20000000 {
+		device_type = "memory";
+		/*
+		 * 256 MiB DRAM minus the top 0x120000 (~1.1 MiB) reserved by the
+		 * vendor bootloader/Secure monitor (matches stock LX_MEM=0xfee0000).
+		 */
+		reg = <0x20000000 0x0fee0000>;
+	};
+
+	cpus {
+		#address-cells = <1>;
+		#size-cells = <0>;
+
+		cpu0: cpu@0 {
+			device_type = "cpu";
+			compatible = "arm,cortex-a53";
+			reg = <0x0>;
+			clock-frequency = <1000000000>;
+		};
+
+		cpu1: cpu@1 {
+			device_type = "cpu";
+			compatible = "arm,cortex-a53";
+			reg = <0x1>;
+			clock-frequency = <1000000000>;
+		};
+	};
+
+	arch_timer {
+		compatible = "arm,cortex-a53-timer", "arm,armv8-timer";
+		interrupts = <1 13 0x308>,
+			     <1 14 0x308>,
+			     <1 11 0x308>,
+			     <1 10 0x308>;
+		clock-frequency = <6000000>;
+		always-on;
+	};
+
+	soc {
+		compatible = "simple-bus";
+		#address-cells = <1>;
+		#size-cells = <1>;
+		ranges;
+		dma-ranges = <0x00000000 0x20000000 0x20000000>;
+		interrupt-parent = <&gic>;
+
+		gic: interrupt-controller@16000000 {
+			compatible = "arm,gic-v3";
+			#interrupt-cells = <3>;
+			#address-cells = <1>;
+			#size-cells = <1>;
+			interrupt-controller;
+			redistributor-stride = <0x0 0x20000>;
+			#redistributor-regions = <1>;
+			reg = <0x16000000 0x20000>,	/* GICD */
+			      <0x16040000 0x40000>;	/* GICR: 2 redistributors x 0x20000 */
+		};
+
+		pmsleep: syscon@1f001c00 {
+			compatible = "mstar,msc313-pmsleep", "syscon";
+			reg = <0x1f001c00 0x100>;
+		};
+
+		reboot {
+			compatible = "syscon-reboot";
+			regmap = <&pmsleep>;
+			offset = <0xb8>;
+			mask = <0x79>;
+		};
+
+		intc_irq: interrupt-controller@1f201350 {
+			compatible = "mstar,mst-intc";
+			reg = <0x1f201350 0x40>;
+			#interrupt-cells = <3>;
+			interrupt-controller;
+			interrupt-parent = <&gic>;
+			mstar,irqs-map-range = <32 95>;
+			mstar,intc-no-eoi;
+		};
+
+		intc_irq_hi: interrupt-controller@1f202b50 {
+			compatible = "mstar,mst-intc";
+			reg = <0x1f202b50 0x40>;
+			#interrupt-cells = <3>;
+			interrupt-controller;
+			interrupt-parent = <&gic>;
+			mstar,irqs-map-range = <96 127>;
+			mstar,intc-no-eoi;
+		};
+
+		smpctrl: smpctrl@1f204000 {
+			compatible = "mstar,smpctrl";
+			reg = <0x1f204000 0x200>;
+		};
+
+		l3bridge: l3bridge@1f204400 {
+			compatible = "mstar,l3bridge";
+			reg = <0x1f204400 0x200>;
+		};
+
+		uart0: serial@1f221000 {
+			compatible = "ns16550a";
+			reg = <0x1f221000 0x100>;
+			reg-shift = <3>;
+			interrupts-extended = <&intc_irq 0 34 4>;
+			clock-frequency = <172000000>;
+			status = "okay";
+		};
+
+		gpio: gpio@1f002800 {
+			compatible = "sstar,mercury6-gpio";
+			reg = <0x1f002800 0x100>,	/* SAR */
+			      <0x1f007e00 0x100>,	/* PM_GPIO */
+			      <0x1f207800 0x800>,	/* NONPM */
+			      <0x1f284200 0x100>,	/* UTMI0 */
+			      <0x1f285200 0x100>,	/* UTMI1 */
+			      <0x1f2a2c00 0x100>;	/* ETH_GPIO */
+			gpio-controller;
+			#gpio-cells = <2>;
+		};
+
+		spi0: spi@1f002d80 {
+			compatible = "sstar,mercury6-fsp";
+			reg = <0x1f002d80 0x80>,	/* FSP */
+			      <0x1f002fc8 0x8>;		/* QSPI mux */
+			#address-cells = <1>;
+			#size-cells = <0>;
+
+			flash@0 {
+				compatible = "jedec,spi-nor";
+				reg = <0>;
+				spi-max-frequency = <54000000>;
+
+				partitions {
+					compatible = "fixed-partitions";
+					#address-cells = <1>;
+					#size-cells = <1>;
+
+					partition@0 {
+						label = "boot";
+						reg = <0x000000 0x050000>;
+						read-only;
+					};
+					partition@50000 {
+						label = "logo";
+						reg = <0x050000 0x010000>;
+					};
+					partition@60000 {
+						label = "config";
+						reg = <0x060000 0x060000>;
+					};
+					partition@c0000 {
+						label = "kernel";
+						reg = <0x0c0000 0x210000>;
+					};
+					partition@2d0000 {
+						label = "rootfs";
+						reg = <0x2d0000 0xca0000>;
+					};
+					partition@f70000 {
+						label = "miservice";
+						reg = <0xf70000 0x010000>;
+					};
+					partition@f80000 {
+						label = "customer";
+						reg = <0xf80000 0x010000>;
+					};
+					partition@f90000 {
+						label = "misc";
+						reg = <0xf90000 0x020000>;
+					};
+					partition@fb0000 {
+						label = "backup";
+						reg = <0xfb0000 0x040000>;
+					};
+					partition@ff0000 {
+						label = "res";
+						reg = <0xff0000 0x010000>;
+					};
+				};
+			};
+		};
+
+		sata: sata@1f346800 {
+			compatible = "sstar,mercury6-ahci";
+			reg = <0x1f346800 0x100>,	/* AHCI HBA */
+			      <0x1f287400 0x200>,	/* MISC */
+			      <0x1f287600 0x400>,	/* SATA PHY */
+			      <0x1f207100 0x100>,	/* CLKGEN */
+			      <0x1f203f00 0x100>,	/* eFuse */
+			      <0x1f2a480c 0x4>,		/* PHY extra */
+			      <0x1f286684 0x4>,		/* PM_SATA */
+			      <0x1f001cf4 0x4>;		/* PM_SLEEP+0xf4 */
+			interrupts-extended = <&intc_irq 0 24 4>;
+			ports-implemented = <0x1>;
+		};
+
+		usb0: usb@1f284800 {
+			compatible = "sstar,mercury6-ehci";
+			reg = <0x1f284800 0x200>,	/* UHC0 */
+			      <0x1f284200 0x200>,	/* UTMI0 */
+			      <0x1f284600 0x200>,	/* USBC0 */
+			      <0x1f284400 0x200>;	/* BC0 */
+			interrupts-extended = <&intc_irq 0 31 4>;
+		};
+
+		usb1: usb@1f286400 {
+			compatible = "sstar,mercury6-ehci";
+			reg = <0x1f286400 0x200>,	/* UHC1 */
+			      <0x1f285200 0x200>,	/* UTMI1 */
+			      <0x1f286200 0x200>,	/* USBC1 */
+			      <0x1f286000 0x200>;	/* BC1 */
+			interrupts-extended = <&intc_irq_hi 0 1 4>;
+		};
+
+		emac0: ethernet@1f2a2000 {
+			compatible = "sstar,mercury6-emac";
+			reg = <0x1f2a2000 0x400>,	/* MAC */
+			      <0x1f2a2200 0x100>,	/* Albany 0 */
+			      <0x1f2a3000 0x200>,	/* Albany 1 */
+			      <0x1f2a3200 0x200>,	/* Albany 2 */
+			      <0x1f2a3400 0x100>,	/* Albany 3 */
+			      <0x1f2a3500 0x100>,	/* Albany 4 */
+			      <0x1f207100 0x100>,	/* CLKGEN */
+			      <0x1f207900 0x100>,	/* PADTOP */
+			      <0x1f226600 0x100>,	/* CLK_EMAC */
+			      <0x1f001c00 0x100>,	/* PM_SLEEP */
+			      <0x1f203c00 0x200>,	/* CHIPTOP */
+			      <0x1f343c00 0x600>;	/* EMAC core, X32 (32-bit) view */
+			/*
+			 * The SigmaStar EMAC uses three interrupt lines (stock DTS
+			 * emac0: GIC SPI 58, 149, 121). The mst-intc maps GIC SPI =
+			 * irqs-map-range base + hwirq: intc_irq covers 32..95,
+			 * intc_irq_hi covers 96..127. So SPI 58 -> intc_irq 26 and
+			 * SPI 121 -> intc_irq_hi 25 are reachable; SPI 149 is the line
+			 * shared with emac1 (a summary line, in the 128..159 block that
+			 * no mst-intc instance here covers) and is omitted. RX/TX are on
+			 * the per-MAC lines; both feed the same ISR.
+			 */
+			interrupts-extended = <&intc_irq    0 26 4>,  /* SPI 58  */
+					      <&intc_irq_hi 0 25 4>;  /* SPI 121 */
+			local-mac-address = [c4 79 05 51 25 21];
+			phy-mode = "mii";
+
+			fixed-link {
+				speed = <100>;
+				full-duplex;
+			};
+		};
+	};
+
+	leds {
+		compatible = "gpio-leds";
+
+		sys {
+			label = "xvr301:sys";
+			gpios = <&gpio 8 1>;	/* PAD_PM_GPIO2, active-low (stock LED 0) */
+			default-state = "on";
+		};
+
+		net {
+			label = "xvr301:net";
+			gpios = <&gpio 6 1>;	/* PAD_PM_GPIO0, active-low (stock LED 1) */
+			linux,default-trigger = "netdev";
+		};
+
+		hdd {
+			label = "xvr301:hdd";
+			gpios = <&gpio 9 1>;	/* PAD_PM_GPIO3, active-low (stock LED 2) */
+			linux,default-trigger = "disk-activity";
+		};
+
+		buzzer {
+			label = "xvr301:buzzer";
+			gpios = <&gpio 136 0>;	/* PAD_GPIO8 (stock BeepCpu) */
+			default-state = "off";
+		};
+	};
+};

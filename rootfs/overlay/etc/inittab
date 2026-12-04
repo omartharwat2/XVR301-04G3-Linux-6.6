@@ -1,0 +1,8 @@
+# XVR301-04G3 - fresh BusyBox userland.
+# PID1 is /sbin/init (busybox). Serial console only (console=ttyS0).
+::sysinit:/etc/init.d/rcS
+# Interactive login shell on the console, respawned if it exits:
+console::respawn:/bin/cttyhack /bin/sh -l
+::ctrlaltdel:/sbin/reboot
+::shutdown:/bin/umount -a -r
+::restart:/sbin/init
